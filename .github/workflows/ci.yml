@@ -19,6 +19,6 @@ jobs:
           cache: maven
       # No LEDGER_TEST_DB_URL here, so tests start postgres:16-alpine via Testcontainers.
       - name: Test
-        run: mvn -B verify
+        run: ./mvnw -B verify
       - name: Docker image
         run: docker build -t ledgerline .
