@@ -32,7 +32,12 @@ jobs:
           test "$(curl -sf localhost:8080/accounts/$ACC | jq .balance)" = "1000"
           curl -sf localhost:8080/admin/audit
           # The deposit's outbox event must reach the broker, keyed by its transfer id.
-          timeout 60 docker compose exec -T redpanda rpk topic consume ledger.events -n 1 --format '%k %v\n' | tee event.txt
+          # The topic is auto-created by the first send (poll runs every 1 s), so retry until it exists.
+          for i in $(seq 1 30); do
+            timeout 30 docker compose exec -T redpanda rpk topic consume ledger.events -n 1 --format '%k %v\n' > event.txt && break
+            sleep 2
+          done
+          cat event.txt
           grep -q '"amount": 1000' event.txt
       - name: docker compose logs
         if: failure()
