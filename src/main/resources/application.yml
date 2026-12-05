@@ -7,6 +7,17 @@ spring:
     password: ${LEDGER_DB_PASSWORD:}
     hikari:
       maximum-pool-size: 20
+  kafka:
+    # Only used when ledgerline.outbox.sink=kafka; nothing connects to a broker otherwise.
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        # Fail fast when the broker is down so the poll returns and retries next tick.
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
   flyway:
     # Must match currentSchema in the JDBC URL; Flyway creates it if missing.
     schemas: ${LEDGER_DB_SCHEMA:ledger}
@@ -28,3 +39,5 @@ ledgerline:
   outbox:
     enabled: true
     poll-ms: 1000
+    sink: ${LEDGER_OUTBOX_SINK:log}   # log | kafka
+    topic: ${LEDGER_OUTBOX_TOPIC:ledger.events}

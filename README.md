@@ -9,7 +9,7 @@ A payments ledger service in **Java 21 + Spring Boot 3**, backed by **PostgreSQL
 - **Double-entry bookkeeping.** Every transfer writes two entries that sum to zero. PostgreSQL enforces this itself, so a bug in the Java code still cannot leave the ledger out of balance.
 - **Idempotent transfers.** Retries and concurrent duplicates with the same `Idempotency-Key` move money exactly once.
 - **Stripe test-mode PaymentIntents and webhooks.** Webhooks are signature-verified and safe to replay.
-- **Transactional outbox** for events.
+- **Transactional outbox → Kafka.** Events are written in the money-moving transaction and relayed to the `ledger.events` topic by an idempotent producer (`acks=all`), at-least-once.
 - **Tests.** JUnit 5 and Testcontainers, including concurrency tests. CI runs on GitHub Actions and also builds the Docker image.
 - **Load test.** k6, with correctness checked after every run.
 
@@ -20,14 +20,15 @@ A payments ledger service in **Java 21 + Spring Boot 3**, backed by **PostgreSQL
 Needs Docker. Java 21 is only needed for the tests.
 
 ```bash
-docker compose up --build        # Postgres 16 + the app on http://localhost:8080
-./mvnw test                      # 17 tests; Testcontainers starts its own Postgres
+docker compose up --build        # Postgres 16 + Redpanda (Kafka API) + the app on http://localhost:8080
+./mvnw test                      # 19 tests; Testcontainers starts its own Postgres and Redpanda
 
 curl -s -X POST localhost:8080/accounts -H 'Content-Type: application/json' -d '{"name":"alice","currency":"GBP"}'
 curl -s localhost:8080/admin/audit
+docker compose exec redpanda rpk topic consume ledger.events   # outbox events
 ```
 
-CI runs the same `docker compose` stack on every push as a smoke test.
+CI runs the same `docker compose` stack on every push as a smoke test, including consuming the deposit's event from `ledger.events`.
 
 ## Architecture
 
@@ -41,8 +42,8 @@ CI runs the same `docker compose` stack on every push as a smoke test.
               │  PaymentIntentController               │
               │  StripeWebhookController               │
               │  TransferService  ── one DB transaction per money movement
-              │  OutboxPublisher  ── @Scheduled poller │
-              └───────────────┬───────────────────────┘
+              │  OutboxPublisher  ── @Scheduled poller │── Kafka (Redpanda) topic ledger.events
+              └───────────────┬───────────────────────┘   key = transfer id, header event-id = outbox id
                               ▼
  ┌──────────────────────────── PostgreSQL 16 (Flyway V1__ledger.sql) ───────────────────────────┐
  │ accounts        balance bigint, CHECK (allow_negative OR balance >= 0)                         │
@@ -62,6 +63,13 @@ CI runs the same `docker compose` stack on every push as a smoke test.
 3. It locks both account rows with `SELECT … FOR UPDATE`, in ascending id order so two transfers cannot deadlock. Then it checks the currency and the funds.
 4. If funds are short, the transfer is stored as `REJECTED` (`422`), with no entries. A retry with the same key replays the same `422`.
 5. Otherwise it writes 2 entries, updates the cached balances, and inserts a `transfer.posted` outbox event, then commits. At commit, the deferred trigger re-checks that the entries sum to zero.
+
+### Outbox delivery
+- Every 1 s the poller claims up to 100 unpublished rows with `FOR UPDATE SKIP LOCKED`, so several instances can poll without sending the same row concurrently.
+- `ledgerline.outbox.sink` (`LEDGER_OUTBOX_SINK`) picks the sink: `log` (default; no broker needed) or `kafka` (`docker compose` uses this, with `KAFKA_BOOTSTRAP_SERVERS`).
+- With `kafka`, each row becomes a record on `ledger.events` keyed by the aggregate (transfer) id, so events for one transfer stay ordered on one partition. Headers carry `event-id` (outbox row id), `event-type` and `aggregate-type`. The producer is idempotent with `acks=all`.
+- A row is marked published only after the broker acks it. The batch stops at the first failed send; that row and the rest stay unpublished and are retried on the next poll.
+- Delivery is **at-least-once**: a crash after the ack but before the commit re-sends the row, so consumers must dedupe by `event-id`.
 
 ### Stripe (test mode only)
 - `STRIPE_SECRET_KEY` is read from the environment. The service refuses any key that does not start with `sk_test_`. Without a key, `/payments/intents` returns `503`.
@@ -85,7 +93,7 @@ CI runs the same `docker compose` stack on every push as a smoke test.
 
 ## Tests (CI)
 
-There are 17 tests, run in CI against PostgreSQL 16 via Testcontainers. Latest result: `Tests run: 17, Failures: 0, Errors: 0, Skipped: 0`.
+There are 19 tests, run in CI against PostgreSQL 16 and Redpanda via Testcontainers. Latest result: `Tests run: 19, Failures: 0, Errors: 0, Skipped: 0`.
 
 - **ConcurrencyTest**
   - 32 threads send the same key at once → exactly 1 transfer, 2 entries, and the balance moves once.
@@ -94,7 +102,8 @@ There are 17 tests, run in CI against PostgreSQL 16 via Testcontainers. Latest r
 - **LedgerConstraintsTest:** an unbalanced entry pair fails at commit, entries cannot be updated or deleted, and a normal account cannot go negative. These go straight to SQL, bypassing the Java code.
 - **TransferApiTest:** the happy path, insufficient funds, currency mismatch, replay, a reused key with a different body (409), validation and not-found.
 - **StripeTest:** PaymentIntent creation against a stub server (checks the Bearer key, the forwarded Idempotency-Key and the form fields); non-`sk_test_` keys are refused; a valid webhook credits once; a replayed event and a second event for the same PaymentIntent do not credit again; a bad signature or a stale timestamp gets `400`.
-- **OutboxTest:** one event per transfer, published exactly once.
+- **OutboxTest:** one event per transfer, published exactly once (log sink).
+- **KafkaOutboxTest:** against a real Redpanda broker, a transfer's event arrives keyed by transfer id with the right payload and `event-id` header, and the row is marked published. With an unreachable broker the row stays unpublished, then goes out on the next poll once a broker is reachable.
 
 ## Load test results
 
@@ -163,7 +172,7 @@ Docker: `docker build -t ledgerline . && docker run -p 8080:8080 -e LEDGER_DB_UR
 
 - **No authentication or authorization.** In particular, `/admin/audit` and account creation are open. A real deployment needs auth and rate limits.
 - **Not tested against live Stripe.** No real Stripe test-mode keys were used here. PaymentIntent creation is tested against a local stub that checks the exact request shape, and webhook handling is tested with signatures generated in-test. Running against Stripe needs `STRIPE_SECRET_KEY=sk_test_…` and `STRIPE_WEBHOOK_SECRET`.
-- **The outbox publisher only logs** events. There is no broker (Kafka, SQS and so on) wired in. Delivery is at-least-once: a crash after publishing but before `published_at` is set causes a re-send, so consumers must dedupe by event id.
+- **Outbox delivery is at-least-once, not exactly-once.** Consumers must dedupe by the `event-id` header. There is no consumer in this repo, no schema registry (payloads are plain JSON) and no dead-letter handling: a row the broker keeps rejecting blocks the rows behind it. The DB transaction stays open while waiting for acks (up to 15 s per row).
 - **Single currency per transfer.** There is no FX.
 - **Hot accounts serialize.** Every transfer touching one account takes that row lock, so a single very hot account is a throughput ceiling. Sharded or bucketed balances would fix that.
 - **The load test is a single co-located VM.** These are not distributed or production-scale numbers. They show behaviour under concurrency on 4 vCPUs.
