@@ -1,5 +1,9 @@
 # ledgerline
 
+Moving money has two failure modes that matter most: a retried request that pays twice, and a bug that lets the books stop balancing. ledgerline is a small payments ledger built to rule out both. Idempotency keys make retries safe, and PostgreSQL itself enforces double-entry balance, so a bug in application code cannot leave the ledger out of balance.
+
+**Headline numbers** (GitHub Actions 4-vCPU runner, raw files in [`results/`](results/)): 764 transfers/s achieved against an 800/s target, p95 169.45 ms. At 200/s, p99 is 8.36 ms. In both runs the post-run audit found 0 unbalanced transfers, 0 double-spends and 0 duplicate idempotency keys (42,879 posted transfers in the 800/s run).
+
 A payments ledger service in **Java 21 + Spring Boot 3**, backed by **PostgreSQL**.
 
 - **Double-entry bookkeeping.** Every transfer writes two entries that sum to zero. PostgreSQL enforces this itself, so a bug in the Java code still cannot leave the ledger out of balance.
@@ -10,6 +14,20 @@ A payments ledger service in **Java 21 + Spring Boot 3**, backed by **PostgreSQL
 - **Load test.** k6, with correctness checked after every run.
 
 [![ci](https://github.com/vaibhav4046/ledgerline/actions/workflows/ci.yml/badge.svg)](https://github.com/vaibhav4046/ledgerline/actions/workflows/ci.yml)
+
+## Run in 2 minutes
+
+Needs Docker. Java 21 is only needed for the tests.
+
+```bash
+docker compose up --build        # Postgres 16 + the app on http://localhost:8080
+./mvnw test                      # 17 tests; Testcontainers starts its own Postgres
+
+curl -s -X POST localhost:8080/accounts -H 'Content-Type: application/json' -d '{"name":"alice","currency":"GBP"}'
+curl -s localhost:8080/admin/audit
+```
+
+CI runs the same `docker compose` stack on every push as a smoke test.
 
 ## Architecture
 
@@ -123,14 +141,14 @@ Each `results/run-*/` folder holds the files below. All numbers above are copied
 
 ## Reproduce
 
-Locally (needs Java 21, Maven, PostgreSQL 16 and k6):
+Locally (needs Java 21, PostgreSQL 16 and k6; Maven comes from the wrapper):
 
 ```bash
-mvn -B verify                                   # tests; uses Testcontainers (Docker) by default
+./mvnw -B verify                                 # tests; uses Testcontainers (Docker) by default
 # or point tests at an existing Postgres instead of Docker:
-LEDGER_TEST_DB_URL='jdbc:postgresql://127.0.0.1:5432/postgres?currentSchema=ledger_test' mvn -B verify
+LEDGER_TEST_DB_URL='jdbc:postgresql://127.0.0.1:5432/postgres?currentSchema=ledger_test' ./mvnw -B verify
 
-mvn -B -DskipTests package
+./mvnw -B -DskipTests package
 LEDGER_DB_URL='jdbc:postgresql://127.0.0.1:5432/postgres?currentSchema=ledger' \
 LEDGER_DB_USER=postgres LEDGER_DB_PASSWORD=postgres java -jar target/ledgerline-0.1.0.jar
 k6 run -e RATE=200 -e DURATION=60s -e BASE_URL=http://localhost:8080 loadtest/transfers.js
@@ -141,7 +159,7 @@ The load-test numbers above were produced the same way, by the `loadtest` workfl
 
 Docker: `docker build -t ledgerline . && docker run -p 8080:8080 -e LEDGER_DB_URL=… ledgerline`.
 
-## Limitations (honest list)
+## Known limitations
 
 - **No authentication or authorization.** In particular, `/admin/audit` and account creation are open. A real deployment needs auth and rate limits.
 - **Not tested against live Stripe.** No real Stripe test-mode keys were used here. PaymentIntent creation is tested against a local stub that checks the exact request shape, and webhook handling is tested with signatures generated in-test. Running against Stripe needs `STRIPE_SECRET_KEY=sk_test_…` and `STRIPE_WEBHOOK_SECRET`.
@@ -149,4 +167,4 @@ Docker: `docker build -t ledgerline . && docker run -p 8080:8080 -e LEDGER_DB_UR
 - **Single currency per transfer.** There is no FX.
 - **Hot accounts serialize.** Every transfer touching one account takes that row lock, so a single very hot account is a throughput ceiling. Sharded or bucketed balances would fix that.
 - **The load test is a single co-located VM.** These are not distributed or production-scale numbers. They show behaviour under concurrency on 4 vCPUs.
-- **Not run on the author's laptop.** The tests and the load test could not run there, because loopback TCP on that Windows machine stalled after the first message, even for a plain Java echo test. All results come from GitHub-hosted runners, as linked above.
+- **Benchmarks ran on GitHub-hosted runners**, via the `loadtest` workflow linked above, not on dedicated hardware.
