@@ -1,0 +1,35 @@
+# One-command local run: `docker compose up --build`, then http://localhost:8080
+# Uses the same settings as the CI load test (database "postgres", schema "ledger").
+# Stripe is optional: with no STRIPE_SECRET_KEY, /payments/intents returns 503.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  app:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      LEDGER_DB_URL: jdbc:postgresql://postgres:5432/postgres?currentSchema=ledger
+      LEDGER_DB_USER: postgres
+      LEDGER_DB_PASSWORD: postgres
+      LEDGER_DB_SCHEMA: ledger
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+    ports:
+      - "8080:8080"
+
+volumes:
+  pgdata:
