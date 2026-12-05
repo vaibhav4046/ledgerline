@@ -22,3 +22,15 @@ jobs:
         run: ./mvnw -B verify
       - name: Docker image
         run: docker build -t ledgerline .
+      - name: docker compose smoke test
+        run: |
+          docker compose up -d --build
+          for i in $(seq 1 60); do curl -sf localhost:8080/actuator/health && break; sleep 2; done
+          curl -sf localhost:8080/actuator/health
+          ACC=$(curl -sf -X POST localhost:8080/accounts -H 'Content-Type: application/json' -d '{"name":"smoke","currency":"GBP"}' | jq -r .id)
+          curl -sf -X POST "localhost:8080/accounts/$ACC/deposits" -H 'Content-Type: application/json' -H 'Idempotency-Key: smoke-1' -d '{"amount":1000}'
+          test "$(curl -sf localhost:8080/accounts/$ACC | jq .balance)" = "1000"
+          curl -sf localhost:8080/admin/audit
+      - name: docker compose logs
+        if: failure()
+        run: docker compose logs
