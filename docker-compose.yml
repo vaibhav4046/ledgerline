@@ -1,5 +1,7 @@
 # One-command local run: `docker compose up --build`, then http://localhost:8080
 # Uses the same settings as the CI load test (database "postgres", schema "ledger").
+# Outbox events go to Redpanda (Kafka API) topic ledger.events; read them with
+#   docker compose exec redpanda rpk topic consume ledger.events
 # Stripe is optional: with no STRIPE_SECRET_KEY, /payments/intents returns 503.
 services:
   postgres:
@@ -16,16 +18,31 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
 
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
+    command: >-
+      redpanda start --mode dev-container --smp 1 --overprovisioned
+      --kafka-addr PLAINTEXT://0.0.0.0:9092 --advertise-kafka-addr PLAINTEXT://redpanda:9092
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   app:
     build: .
     depends_on:
       postgres:
+        condition: service_healthy
+      redpanda:
         condition: service_healthy
     environment:
       LEDGER_DB_URL: jdbc:postgresql://postgres:5432/postgres?currentSchema=ledger
       LEDGER_DB_USER: postgres
       LEDGER_DB_PASSWORD: postgres
       LEDGER_DB_SCHEMA: ledger
+      LEDGER_OUTBOX_SINK: kafka
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
     ports:

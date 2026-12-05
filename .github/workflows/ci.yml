@@ -31,6 +31,9 @@ jobs:
           curl -sf -X POST "localhost:8080/accounts/$ACC/deposits" -H 'Content-Type: application/json' -H 'Idempotency-Key: smoke-1' -d '{"amount":1000}'
           test "$(curl -sf localhost:8080/accounts/$ACC | jq .balance)" = "1000"
           curl -sf localhost:8080/admin/audit
+          # The deposit's outbox event must reach the broker, keyed by its transfer id.
+          timeout 60 docker compose exec -T redpanda rpk topic consume ledger.events -n 1 --format '%k %v\n' | tee event.txt
+          grep -q '"amount": 1000' event.txt
       - name: docker compose logs
         if: failure()
         run: docker compose logs
