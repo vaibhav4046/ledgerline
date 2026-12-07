@@ -177,3 +177,18 @@ Docker: `docker build -t ledgerline . && docker run -p 8080:8080 -e LEDGER_DB_UR
 - **Hot accounts serialize.** Every transfer touching one account takes that row lock, so a single very hot account is a throughput ceiling. Sharded or bucketed balances would fix that.
 - **The load test is a single co-located VM.** These are not distributed or production-scale numbers. They show behaviour under concurrency on 4 vCPUs.
 - **Benchmarks ran on GitHub-hosted runners**, via the `loadtest` workflow linked above, not on dedicated hardware.
+
+## Deploy to Azure
+
+`azure/` deploys Ledgerline to Azure Container Apps with PostgreSQL
+Flexible Server 16, Key Vault, Application Insights and Log Analytics —
+in Terraform (`azure/terraform/`), Bicep (`azure/bicep/`, alternative
+to Terraform, not a second deploy) or step-by-step Azure CLI
+(`azure/scripts/deploy.sh`). Full runbook:
+[docs/azure-runbook.md](docs/azure-runbook.md); backup and DR:
+[docs/azure-backup-dr.md](docs/azure-backup-dr.md).
+
+**Not deployed yet.** No Azure resources exist and no Azure latency or
+load-test numbers have been measured — the repo's k6 numbers above are
+from a GitHub Actions runner, not Azure. The deployment is a manual
+step from your own machine.
