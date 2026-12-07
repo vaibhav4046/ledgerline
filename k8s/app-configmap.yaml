@@ -1,0 +1,23 @@
+# Non-secret configuration for the Ledgerline app.
+# Secrets (DB password, Stripe keys) live in app-secret.yaml — this file
+# contains no credentials.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ledgerline-config
+  namespace: ledgerline
+  labels:
+    app.kubernetes.io/name: ledgerline
+data:
+  LEDGER_DB_URL: "jdbc:postgresql://postgres.ledgerline.svc.cluster.local:5432/postgres?currentSchema=ledger"
+  LEDGER_DB_USER: "postgres"
+  LEDGER_DB_SCHEMA: "ledger"
+  LEDGER_OUTBOX_SINK: "kafka"
+  LEDGER_OUTBOX_TOPIC: "ledger.events"
+  KAFKA_BOOTSTRAP_SERVERS: "redpanda.ledgerline.svc.cluster.local:9092"
+  # Expose the Prometheus scrape endpoint alongside health. The endpoint only
+  # exists once the micrometer-registry-prometheus dependency is added — see
+  # patches/actuator-prometheus.patch. No application.yml change is needed:
+  # Spring Boot binds this env var to management.endpoints.web.exposure.include.
+  MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "health,prometheus"
+  MANAGEMENT_METRICS_TAGS_APPLICATION: "ledgerline"

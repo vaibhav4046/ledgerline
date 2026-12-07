@@ -1,0 +1,30 @@
+# Grafana provisioning: Prometheus datasource + dashboard provider.
+# Dashboards are loaded from the ledgerline-dashboard ConfigMap.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-provisioning
+  namespace: ledgerline
+  labels:
+    app.kubernetes.io/name: ledgerline
+    app.kubernetes.io/component: observability
+data:
+  datasources.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        uid: prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus.ledgerline.svc.cluster.local:9090
+        isDefault: true
+        editable: false
+  dashboards.yaml: |
+    apiVersion: 1
+    providers:
+      - name: ledgerline
+        type: file
+        disableDeletion: true
+        updateIntervalSeconds: 30
+        options:
+          path: /etc/grafana/dashboards

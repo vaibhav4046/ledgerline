@@ -1,0 +1,19 @@
+# Headless service for the Redpanda StatefulSet. The app connects to
+# redpanda.ledgerline.svc.cluster.local:9092 (see app-configmap.yaml).
+apiVersion: v1
+kind: Service
+metadata:
+  name: redpanda
+  namespace: ledgerline
+  labels:
+    app.kubernetes.io/name: ledgerline
+    app.kubernetes.io/component: redpanda
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: ledgerline
+    app.kubernetes.io/component: redpanda
+  ports:
+    - name: kafka
+      port: 9092
+      targetPort: 9092

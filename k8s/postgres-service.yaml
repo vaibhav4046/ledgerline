@@ -1,0 +1,22 @@
+# Headless service for the Postgres StatefulSet. The app connects to
+# postgres.ledgerline.svc.cluster.local:5432 (see app-configmap.yaml).
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: ledgerline
+  labels:
+    app.kubernetes.io/name: ledgerline
+    app.kubernetes.io/component: postgres
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: ledgerline
+    app.kubernetes.io/component: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+    - name: metrics
+      port: 9187
+      targetPort: 9187

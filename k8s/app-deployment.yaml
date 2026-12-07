@@ -1,0 +1,88 @@
+# Ledgerline app. Image: build from the repo Dockerfile first, then load it
+# into the cluster — see README.md. Do NOT use :latest; pin the image you
+# actually built (ledgerline:local for kind, or a registry tag for a cloud
+# cluster). imagePullPolicy IfNotPresent so a locally loaded image is used.
+#
+# Probes hit Spring Boot Actuator health groups (health is exposed by
+# default in application.yml; /actuator/health/liveness and
+# /actuator/health/readiness are the standard Boot 3 groups).
+# The /actuator/prometheus endpoint is enabled by the pom patch in
+# patches/actuator-prometheus.patch plus the MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE
+# env var in app-configmap.yaml.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ledgerline
+  namespace: ledgerline
+  labels:
+    app.kubernetes.io/name: ledgerline
+    app.kubernetes.io/component: app
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ledgerline
+      app.kubernetes.io/component: app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ledgerline
+        app.kubernetes.io/component: app
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/actuator/prometheus"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ledgerline
+          image: ledgerline:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: ledgerline-config
+            - secretRef:
+                name: ledgerline-secret
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      terminationGracePeriodSeconds: 30
