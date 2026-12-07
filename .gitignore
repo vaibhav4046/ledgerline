@@ -4,3 +4,10 @@ target/
 .env
 results/raw*
 *.log
+# Azure deployment pack
+azure/docker/applicationinsights-agent.jar
+azure/terraform/.terraform/
+azure/terraform/*.tfstate
+azure/terraform/*.tfstate.backup
+azure/terraform/.terraform.lock.hcl
+azure/scripts/*.log

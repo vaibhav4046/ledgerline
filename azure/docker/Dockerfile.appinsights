@@ -1,0 +1,14 @@
+# Application Insights Java agent overlay for Ledgerline.
+#
+# Built on top of the image produced by the repo Dockerfile
+# (ledgerline:local). Adds the Application Insights Java agent jar and
+# attaches it via JAVA_TOOL_OPTIONS, so requests, traces and exceptions
+# flow to Application Insights with no code changes. The agent reads
+# APPLICATIONINSIGHTS_CONNECTION_STRING from the environment at runtime.
+#
+# The jar is downloaded by azure/scripts/build-and-push.sh into this
+# directory (azure/docker/applicationinsights-agent.jar). That file is
+# git-ignored — never commit the jar.
+FROM ledgerline:local
+COPY azure/docker/applicationinsights-agent.jar /app/applicationinsights-agent.jar
+ENV JAVA_TOOL_OPTIONS="-javaagent:/app/applicationinsights-agent.jar"
